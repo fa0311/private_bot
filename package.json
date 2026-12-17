@@ -41,7 +41,7 @@
     "tsx": "^4.23.15",
     "typed-emitter": "^2.1.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.4",
+    "vite": "^8.4.4",
     "vitest": "^5.0.4"
   },
   "keywords": [
