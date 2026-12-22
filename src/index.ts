@@ -200,6 +200,7 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
   const readableStream = await lineClient.blob.getMessageContent(event.id);
   await dir.putFileContents(await streamToBuffer(readableStream)).catch(ignoreError);
   const profile = await lineClient.getProfile(body.source);
+  lineMesageCache.set(event, { name: profile.displayName, message: dir.url });
   await discordPush
     .send({
       content: dir.url,
@@ -294,24 +295,20 @@ lineClient.client.on("text", async ({ body, event }) => {
   const text: string[] = [];
 
   for (const [id, response] of responses) {
-    if (response.data.data.length > 0) {
-      const index = response.data.data.findIndex((e) => e.tweet.restId === id[2]);
-      for (const tweet of response.data.data.slice(0, index)) {
-        text.push(getUserName(tweet.user));
-        text.push(tweetNormalize(tweet.tweet));
-        text.push("----------");
-      }
-      const tweet = response.data.data[index];
-      if (tweet !== undefined) {
-        if (tweet.quoted) {
-          text.push(getUserName(tweet.quoted.user));
-          text.push(tweetNormalize(tweet.quoted.tweet));
-          text.push("----------");
-        }
-        text.push(getUserName(tweet.user));
-        text.push(tweetNormalize(tweet.tweet));
-      }
+    const tweet = response.data.data.find((e) => e.tweet.restId === id[2]);
+    if (tweet === undefined) continue;
+    for (const parent of response.data.data.slice(0, response.data.data.indexOf(tweet))) {
+      text.push(getUserName(parent.user));
+      text.push(tweetNormalize(parent.tweet));
+      text.push("----------");
     }
+    if (tweet.quoted) {
+      text.push(getUserName(tweet.quoted.user));
+      text.push(tweetNormalize(tweet.quoted.tweet));
+      text.push("----------");
+    }
+    text.push(getUserName(tweet.user));
+    text.push(tweetNormalize(tweet.tweet));
   }
 
   if (text.length > 0 && body.replyToken) {
