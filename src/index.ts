@@ -1,4 +1,4 @@
-import { Events, GatewayIntentBits } from "discord.js";
+import { type Attachment, Events, GatewayIntentBits, type Message } from "discord.js";
 import pino from "pino";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
@@ -6,6 +6,7 @@ import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toQuoted, toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
+import { type CardQuote, createCard } from "./utils/line/flex.js";
 import { createLineClient, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
 import { createLineNotifyClient } from "./utils/line/webhook.js";
@@ -103,7 +104,9 @@ const storage = createWebdavClient({
 
 const twitterClient = await createTwitterClient(env.TWITTER_COOKIE_FILE);
 
-const ignoreError = (error: unknown) => logger.error(error);
+const ignoreError = (error: unknown): undefined => {
+  logger.error(error);
+};
 
 const pushMessage = async (text: string) => {
   await linePush.sendMessage(text).catch(ignoreError);
@@ -214,49 +217,73 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
     .catch(ignoreError);
 });
 
+const attachmentPath = (attachment: Attachment, date?: Date) => {
+  const s = attachment.name.split(".");
+  const ext = s.length === 1 ? "" : `.${s.slice(-1)[0]}`;
+  return storage.path(`${dateFormat("YYYY-MM", date)}/${attachment.id}${ext}`);
+};
+
+const isCardImage = (attachment: Attachment) =>
+  ["image/png", "image/jpeg", "image/webp"].includes(attachment.contentType ?? "");
+
+const getDisplayName = (message: Message) => message.member?.displayName ?? message.author.displayName;
+
+const toCardQuote = async (message: Message): Promise<CardQuote> => {
+  const lines = message.cleanContent.split("\n").filter((line) => !line.startsWith("> "));
+  const isStored = (line: string) => line.startsWith(`${env.WEBDAV_SHARE_BASE_URL}/`);
+  const text = lines.filter((line) => !isStored(line)).join(" ");
+
+  // LINEから転送した画像とスタンプは本文がストレージのURLになっている
+  const storedImage = lines.find((line) => isStored(line) && /\.(jpg|png)$/.test(line));
+  const attachment = message.attachments.find(isCardImage);
+  const attached = attachment && attachmentPath(attachment, message.createdAt);
+  const image = attached && (await attached.exists()) ? attached.url : storedImage;
+
+  return {
+    name: getDisplayName(message),
+    text: toSummary(text) || (attachment || storedImage ? "画像" : "ファイル"),
+    image,
+  };
+};
+
 // Discordから来たメッセージをLINEに転送
 discordClient.client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
   if (env.DISCORD_SYNCHRONIZE_CHAT_GUILD_ID && env.DISCORD_SYNCHRONIZE_CHAT_GUILD_ID !== message.guildId) return;
   if (env.DISCORD_SYNCHRONIZE_CHAT_CHANNEL_ID && env.DISCORD_SYNCHRONIZE_CHAT_CHANNEL_ID !== message.channelId) return;
-  const getExtension = (e: string) => {
-    const s = e.split(".");
-    if (s.length === 1) return "";
-    return `.${s.slice(-1)[0]}`;
-  };
-
-  const username = message.author.username;
-  const messageId = message.reference?.messageId;
+  if (message.cleanContent.length === 0 && message.attachments.size === 0) return;
 
   const files = await Promise.all(
-    message.attachments.map(async (e) => {
-      const results = await getUrl(e.proxyURL);
-      const ext = getExtension(e.name);
-      const dir = storage.path(`${dateFormat("YYYY-MM")}/${e.id}${ext}`);
+    message.attachments.map(async (attachment) => {
+      const results = await getUrl(attachment.proxyURL);
+      const dir = attachmentPath(attachment);
       await dir.putFileContents(Buffer.from(results)).catch(ignoreError);
-      return dir;
+      return { attachment, url: dir.url };
     }),
   );
 
-  const baseText = (() => {
-    if (files.length > 0) {
-      const urls = files.map((file) => file.url);
-      return `${username}>>${message.cleanContent}\n${urls.join("\n")}`;
-    } else if (message.cleanContent.length > 0) {
-      return `${username}>>${message.cleanContent}`;
-    } else {
-      return null;
-    }
-  })();
+  const ref = message.reference ? await message.fetchReference().catch(ignoreError) : undefined;
 
-  if (baseText !== null) {
-    if (messageId !== undefined) {
-      const ref = await message.channel.messages.fetch(messageId);
-      const text = `${toSummary(`${ref.author.username}>>${ref.cleanContent}`)}\n[返信]${baseText}`;
-      await linePush.sendMessage(text).catch(ignoreError);
-    } else {
-      await linePush.sendMessage(baseText).catch(ignoreError);
-    }
+  try {
+    const card = createCard({
+      name: getDisplayName(message),
+      avatar: (message.member ?? message.author).displayAvatarURL({ extension: "png", size: 128 }),
+      text: message.cleanContent,
+      url: message.url,
+      quote: ref && (await toCardQuote(ref)),
+      images: files
+        .filter(({ attachment }) => isCardImage(attachment))
+        .map(({ attachment, url }) => ({ url, width: attachment.width, height: attachment.height })),
+      files: files
+        .filter(({ attachment }) => !isCardImage(attachment))
+        .map(({ attachment, url }) => ({ name: attachment.name, url })),
+    });
+    await linePush.sendFlex(card);
+  } catch (error) {
+    ignoreError(error);
+    const text = [`${message.author.username}>>${message.cleanContent}`, ...files.map(({ url }) => url)].join("\n");
+    const quote = ref && toSummary(`${ref.author.username}>>${ref.cleanContent}`);
+    await linePush.sendMessage(quote ? `${quote}\n[返信]${text}` : text).catch(ignoreError);
   }
 });
 
