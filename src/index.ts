@@ -342,6 +342,7 @@ lineClient.client.on("text", async ({ body, event }) => {
   if (getSourceId(body) !== env.LINE_SYNCHRONIZE_CHAT_CHANNEL_ID) return;
   const responses = await twitterClient.fromText(event.text);
   const text: string[] = [];
+  const urls: string[] = [];
 
   for (const [id, response] of responses) {
     const tweet = response.data.data.find((e) => e.tweet.restId === id[2]);
@@ -358,15 +359,15 @@ lineClient.client.on("text", async ({ body, event }) => {
     }
     text.push(getUserName(tweet.user));
     text.push(tweetNormalize(tweet.tweet));
+    urls.push(id[0]);
   }
 
   if (text.length > 0 && body.replyToken) {
-    const message = text.join("\n");
     const reply = await lineClient.api
-      .replyMessage({ replyToken: body.replyToken, messages: [{ type: "text", text: message }] })
+      .replyMessage({ replyToken: body.replyToken, messages: [{ type: "text", text: text.join("\n") }] })
       .catch(ignoreError);
     for (const { id } of reply?.sentMessages ?? []) {
-      await database.saveLineMessage({ id, name: botInfo.displayName, message }).catch(ignoreError);
+      await database.saveLineMessage({ id, name: botInfo.displayName, message: urls.join("\n") }).catch(ignoreError);
     }
   }
 });
