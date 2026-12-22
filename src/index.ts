@@ -230,7 +230,7 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
       const dir = storage.path(`${dateFormat("YYYY-MM")}/${e.id}${ext}`);
       await dir.putFileContents(Buffer.from(results)).catch(ignoreError);
       const image = e.contentType?.startsWith("image/") ? new Blob([results], { type: e.contentType }) : undefined;
-      return { name: e.name, url: dir.url, image };
+      return { name: dir.name, url: dir.url, image };
     }),
   );
 
