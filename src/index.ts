@@ -1,13 +1,13 @@
 import { Events, GatewayIntentBits } from "discord.js";
 import pino from "pino";
 import { z } from "zod";
+import { createDatabase } from "./db/client.js";
 import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toQuoted, toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
 import { createLineClient, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
-import { createLineMessageStore } from "./utils/line/store.js";
 import { createLineNotifyClient } from "./utils/line/webhook.js";
 import { createWebdavClient, dateFormat, streamToBuffer } from "./utils/storage/storage.js";
 import { createTwitterClient, getUserName } from "./utils/twitter/twitter.js";
@@ -58,6 +58,8 @@ const logger = pino({
     },
   },
 });
+
+const database = await createDatabase(env.DATABASE_FILE);
 
 const discordClient = await createDiscordClient(
   {
@@ -137,21 +139,20 @@ discordClient.client.user?.setPresence({
     },
   ],
 });
-const lineMessages = createLineMessageStore(env.DATABASE_FILE);
 
 // LINEに来たメッセージをDiscordに転送
 lineClient.client.on("text", async ({ body, event }) => {
   logger.info(`Received message: ${event.text}`);
   if (getSourceId(body) !== env.LINE_SYNCHRONIZE_CHAT_CHANNEL_ID) return;
   const profile = await lineClient.getProfile(body.source);
-  lineMessages.set(event, { name: profile.displayName, message: event.text });
-  const quotedText = lineMessages.get(event);
-  if (quotedText === undefined) {
+  await database.saveLineMessage({ id: event.id, name: profile.displayName, message: event.text }).catch(ignoreError);
+  if (event.quotedMessageId === undefined) {
     await discordPush
       .send({ content: event.text, username: profile.displayName, avatar_url: profile.pictureUrl })
       .catch(ignoreError);
   } else {
-    const text = `${toQuoted(quotedText.data?.message ?? "不明なメッセージ")}\n${event.text}`;
+    const quoted = await database.getLineMessage(event.quotedMessageId);
+    const text = `${toQuoted(quoted?.message ?? "不明なメッセージ")}\n${event.text}`;
     await discordPush
       .send({ content: text, username: profile.displayName, avatar_url: profile.pictureUrl })
       .catch(ignoreError);
@@ -170,14 +171,14 @@ lineClient.client.on("sticker", async ({ body, event }) => {
 
   const profile = await lineClient.getProfile(body.source);
   const message = event.text === undefined ? dir.url : `[${event.text}]\n${dir.url}`;
-  lineMessages.set(event, { name: profile.displayName, message });
-  const quotedText = lineMessages.get(event);
-  if (quotedText === undefined) {
+  await database.saveLineMessage({ id: event.id, name: profile.displayName, message }).catch(ignoreError);
+  if (event.quotedMessageId === undefined) {
     await discordPush
       .send({ content: message, username: profile.displayName, avatar_url: profile.pictureUrl })
       .catch(ignoreError);
   } else {
-    const text = `${toQuoted(quotedText.data?.message ?? "不明なメッセージ")}\n${message}`;
+    const quoted = await database.getLineMessage(event.quotedMessageId);
+    const text = `${toQuoted(quoted?.message ?? "不明なメッセージ")}\n${message}`;
     await discordPush
       .send({ content: text, username: profile.displayName, avatar_url: profile.pictureUrl })
       .catch(ignoreError);
@@ -203,7 +204,7 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
   const readableStream = await lineClient.blob.getMessageContent(event.id);
   await dir.putFileContents(await streamToBuffer(readableStream)).catch(ignoreError);
   const profile = await lineClient.getProfile(body.source);
-  lineMessages.set(event, { name: profile.displayName, message: dir.url });
+  await database.saveLineMessage({ id: event.id, name: profile.displayName, message: dir.url }).catch(ignoreError);
   await discordPush
     .send({
       content: dir.url,

@@ -15,6 +15,7 @@ RUN npm install -g corepack && corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile --prod
 COPY --from=builder /app/dist ./dist
+COPY drizzle ./drizzle
 
 HEALTHCHECK --interval=1m --timeout=5s --start-period=20s --retries=1 CMD curl -S --fail http://localhost:8080/health
 
