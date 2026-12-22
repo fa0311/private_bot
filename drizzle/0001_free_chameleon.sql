@@ -1,0 +1,1 @@
+ALTER TABLE `line_message` ADD `discordUrl` text;

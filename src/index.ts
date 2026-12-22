@@ -1,9 +1,9 @@
-import { type Attachment, Events, GatewayIntentBits, type Message } from "discord.js";
+import { type Attachment, Events, escapeMarkdown, GatewayIntentBits, type Message, messageLink } from "discord.js";
 import pino from "pino";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
 import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
-import { toQuoted, toSummary } from "./utils/discord/utils.js";
+import { toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
 import { type CardQuote, createCard } from "./utils/line/flex.js";
@@ -143,23 +143,59 @@ discordClient.client.user?.setPresence({
   ],
 });
 
+const isStored = (line: string) => line.startsWith(`${env.WEBDAV_SHARE_BASE_URL}/`);
+
+const getStoredLabel = (url: string) => {
+  if (url.startsWith(storage.path("sticker/").url)) return "スタンプ";
+  switch (url.split(".").pop()) {
+    case "jpg":
+      return "画像";
+    case "mp3":
+      return "音声";
+    case "mp4":
+      return "動画";
+    default:
+      return "ファイル";
+  }
+};
+
+// Discordの返信表示に似せて、小さい文字の1行にする
+const toReplyLine = async (quotedMessageId: string) => {
+  const quoted = await database.getLineMessage(quotedMessageId);
+  if (quoted === undefined) return "-# ╭ 不明なメッセージ";
+  const stored = quoted.message.split("\n").find(isStored);
+  const text = stored
+    ? `[${getStoredLabel(stored)}](<${stored}>)`
+    : escapeMarkdown(toSummary(quoted.message)).replace(/https?:\/\/[^\s<>]+/g, "<$&>");
+  const jump = quoted.discordUrl ? ` [↗](<${quoted.discordUrl}>)` : "";
+  return `-# ╭ **${escapeMarkdown(quoted.name)}** ${text}${jump}`;
+};
+
+const getDiscordUrl = async (channelId: string, id: string) => {
+  const channel = await discordClient.client.channels.fetch(channelId);
+  return channel && !channel.isDMBased() ? messageLink(channelId, id, channel.guildId) : undefined;
+};
+
+const forwardToDiscord = async (
+  event: { id: string; quotedMessageId?: string },
+  profile: { displayName: string; pictureUrl?: string },
+  message: string,
+) => {
+  const content =
+    event.quotedMessageId === undefined ? message : `${await toReplyLine(event.quotedMessageId)}\n${message}`;
+  const sent = await discordPush
+    .send({ content, username: profile.displayName, avatar_url: profile.pictureUrl })
+    .catch(ignoreError);
+  const discordUrl = sent && (await getDiscordUrl(sent.channel_id, sent.id).catch(ignoreError));
+  await database.saveLineMessage({ id: event.id, name: profile.displayName, message, discordUrl }).catch(ignoreError);
+};
+
 // LINEに来たメッセージをDiscordに転送
 lineClient.client.on("text", async ({ body, event }) => {
   logger.info(`Received message: ${event.text}`);
   if (getSourceId(body) !== env.LINE_SYNCHRONIZE_CHAT_CHANNEL_ID) return;
   const profile = await lineClient.getProfile(body.source);
-  await database.saveLineMessage({ id: event.id, name: profile.displayName, message: event.text }).catch(ignoreError);
-  if (event.quotedMessageId === undefined) {
-    await discordPush
-      .send({ content: event.text, username: profile.displayName, avatar_url: profile.pictureUrl })
-      .catch(ignoreError);
-  } else {
-    const quoted = await database.getLineMessage(event.quotedMessageId);
-    const text = `${toQuoted(quoted?.message ?? "不明なメッセージ")}\n${event.text}`;
-    await discordPush
-      .send({ content: text, username: profile.displayName, avatar_url: profile.pictureUrl })
-      .catch(ignoreError);
-  }
+  await forwardToDiscord(event, profile, event.text);
 });
 
 // LINEに来たスタンプをDiscordに転送
@@ -174,18 +210,7 @@ lineClient.client.on("sticker", async ({ body, event }) => {
 
   const profile = await lineClient.getProfile(body.source);
   const message = event.text === undefined ? dir.url : `[${event.text}]\n${dir.url}`;
-  await database.saveLineMessage({ id: event.id, name: profile.displayName, message }).catch(ignoreError);
-  if (event.quotedMessageId === undefined) {
-    await discordPush
-      .send({ content: message, username: profile.displayName, avatar_url: profile.pictureUrl })
-      .catch(ignoreError);
-  } else {
-    const quoted = await database.getLineMessage(event.quotedMessageId);
-    const text = `${toQuoted(quoted?.message ?? "不明なメッセージ")}\n${message}`;
-    await discordPush
-      .send({ content: text, username: profile.displayName, avatar_url: profile.pictureUrl })
-      .catch(ignoreError);
-  }
+  await forwardToDiscord(event, profile, message);
 });
 
 // LINEに来たコンテンツをDiscordに転送
@@ -207,14 +232,7 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
   const readableStream = await lineClient.blob.getMessageContent(event.id);
   await dir.putFileContents(await streamToBuffer(readableStream)).catch(ignoreError);
   const profile = await lineClient.getProfile(body.source);
-  await database.saveLineMessage({ id: event.id, name: profile.displayName, message: dir.url }).catch(ignoreError);
-  await discordPush
-    .send({
-      content: dir.url,
-      username: profile.displayName,
-      avatar_url: profile.pictureUrl,
-    })
-    .catch(ignoreError);
+  await forwardToDiscord({ id: event.id }, profile, dir.url);
 });
 
 const attachmentPath = (attachment: Attachment, date?: Date) => {
@@ -229,8 +247,7 @@ const isCardImage = (attachment: Attachment) =>
 const getDisplayName = (message: Message) => message.member?.displayName ?? message.author.displayName;
 
 const toCardQuote = async (message: Message): Promise<CardQuote> => {
-  const lines = message.cleanContent.split("\n").filter((line) => !line.startsWith("> "));
-  const isStored = (line: string) => line.startsWith(`${env.WEBDAV_SHARE_BASE_URL}/`);
+  const lines = message.cleanContent.split("\n").filter((line) => !/^(> |-# ╭ )/.test(line));
   const text = lines.filter((line) => !isStored(line)).join(" ");
 
   // LINEから転送した画像とスタンプは本文がストレージのURLになっている
