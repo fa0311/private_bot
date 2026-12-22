@@ -229,14 +229,15 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
       const ext = getExtension(e.name);
       const dir = storage.path(`${dateFormat("YYYY-MM")}/${e.id}${ext}`);
       await dir.putFileContents(Buffer.from(results)).catch(ignoreError);
-      return dir;
+      const image = e.contentType?.startsWith("image/") ? new Blob([results], { type: e.contentType }) : undefined;
+      return { name: e.name, url: dir.url, image };
     }),
   );
 
   const baseText = (() => {
     if (files.length > 0) {
-      const urls = files.map((file) => file.url);
-      return `${username}>>${message.cleanContent}\n${urls.join("\n")}`;
+      const urls = files.filter((file) => file.image === undefined).map((file) => file.url);
+      return [`${username}>>${message.cleanContent}`, ...urls].join("\n");
     } else if (message.cleanContent.length > 0) {
       return `${username}>>${message.cleanContent}`;
     } else {
@@ -252,6 +253,14 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
     } else {
       await linePush.sendMessage(baseText).catch(ignoreError);
     }
+  }
+
+  for (const { name, url, image } of files) {
+    if (image === undefined) continue;
+    await linePush.sendFile({ name, image }).catch(async (error) => {
+      ignoreError(error);
+      await linePush.sendMessage(url).catch(ignoreError);
+    });
   }
 });
 

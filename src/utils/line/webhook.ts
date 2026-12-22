@@ -20,9 +20,9 @@ export const createLineNotifyClient = (webHookOptions: WebHookOptions) => {
     }
   };
 
-  const sendFile = async (body: { name: string; image: Blob; message?: string; user?: string }) => {
+  const sendFile = async (body: { name: string; image: Blob; message?: string }) => {
     const formData = new FormData();
-    formData.append("imageFile", body.image);
+    formData.append("imageFile", body.image, body.name);
     if (body.message) {
       formData.append("message", body.message);
     }
