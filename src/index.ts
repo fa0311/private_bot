@@ -5,8 +5,9 @@ import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toQuoted, toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
-import { createLineClient, getSourceId, lineQuotedMessageManager } from "./utils/line/line.js";
+import { createLineClient, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
+import { createLineMessageStore } from "./utils/line/store.js";
 import { createLineNotifyClient } from "./utils/line/webhook.js";
 import { createWebdavClient, dateFormat, streamToBuffer } from "./utils/storage/storage.js";
 import { createTwitterClient, getUserName } from "./utils/twitter/twitter.js";
@@ -29,6 +30,8 @@ const env = await getEnv(
     WEBDAV_PASSWORD: z.string(),
     WEBDAV_BASE_PATH: z.string().default("/"),
     WEBDAV_SHARE_BASE_URL: z.string(),
+
+    DATABASE_FILE: z.string().default("data/private_bot.db"),
 
     TWITTER_COOKIE_FILE: z.string().default("cookie.json"),
 
@@ -134,15 +137,15 @@ discordClient.client.user?.setPresence({
     },
   ],
 });
-const lineMesageCache = lineQuotedMessageManager<{ name: string; message: string }>();
+const lineMessages = createLineMessageStore(env.DATABASE_FILE);
 
 // LINEに来たメッセージをDiscordに転送
 lineClient.client.on("text", async ({ body, event }) => {
   logger.info(`Received message: ${event.text}`);
   if (getSourceId(body) !== env.LINE_SYNCHRONIZE_CHAT_CHANNEL_ID) return;
   const profile = await lineClient.getProfile(body.source);
-  lineMesageCache.set(event, { name: profile.displayName, message: event.text });
-  const quotedText = lineMesageCache.get(event);
+  lineMessages.set(event, { name: profile.displayName, message: event.text });
+  const quotedText = lineMessages.get(event);
   if (quotedText === undefined) {
     await discordPush
       .send({ content: event.text, username: profile.displayName, avatar_url: profile.pictureUrl })
@@ -167,8 +170,8 @@ lineClient.client.on("sticker", async ({ body, event }) => {
 
   const profile = await lineClient.getProfile(body.source);
   const message = event.text === undefined ? dir.url : `[${event.text}]\n${dir.url}`;
-  lineMesageCache.set(event, { name: profile.displayName, message });
-  const quotedText = lineMesageCache.get(event);
+  lineMessages.set(event, { name: profile.displayName, message });
+  const quotedText = lineMessages.get(event);
   if (quotedText === undefined) {
     await discordPush
       .send({ content: message, username: profile.displayName, avatar_url: profile.pictureUrl })
@@ -200,7 +203,7 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
   const readableStream = await lineClient.blob.getMessageContent(event.id);
   await dir.putFileContents(await streamToBuffer(readableStream)).catch(ignoreError);
   const profile = await lineClient.getProfile(body.source);
-  lineMesageCache.set(event, { name: profile.displayName, message: dir.url });
+  lineMessages.set(event, { name: profile.displayName, message: dir.url });
   await discordPush
     .send({
       content: dir.url,

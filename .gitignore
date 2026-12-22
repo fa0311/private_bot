@@ -159,6 +159,7 @@ temp/
 # Application specific
 log/
 cookie.json
+/data/
 
 # Biome
 .biome/

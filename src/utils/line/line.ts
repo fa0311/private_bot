@@ -102,27 +102,3 @@ export const getSourceId = (event: webhook.Event): string => {
   }
   return id;
 };
-
-type QuotedEventMessage = {
-  id: string;
-  quotedMessageId?: string;
-};
-
-export const lineQuotedMessageManager = <T>() => {
-  const lineMesageCache = new Map<string, T>();
-
-  const get = (event: QuotedEventMessage) => {
-    if (event.quotedMessageId == null) {
-      return undefined;
-    }
-    return {
-      data: lineMesageCache.get(event.quotedMessageId),
-    };
-  };
-
-  const set = (event: QuotedEventMessage, value: T) => {
-    lineMesageCache.set(event.id, value);
-  };
-
-  return { get, set };
-};
