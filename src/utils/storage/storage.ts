@@ -18,8 +18,8 @@ export const splitdirs = (dir: string): [string, string] => {
   return [next ?? "", list.join("/")];
 };
 
-export const dateFormat = (template: string, date = new Date()) => {
-  return dayjs(date).locale("ja").format(template);
+export const dateFormat = (template: string) => {
+  return dayjs(new Date()).locale("ja").format(template);
 };
 
 export const streamToBuffer = async (stream: Readable): Promise<Buffer> => {

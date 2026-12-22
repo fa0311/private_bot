@@ -12,8 +12,9 @@ export const createDatabase = async (file: string) => {
 
   const getLineMessage = (id: string) => db.select().from(lineMessages).where(eq(lineMessages.id, id)).get();
 
-  const getLineMessageByDiscordUrl = (discordUrl: string) =>
-    db.select().from(lineMessages).where(eq(lineMessages.discordUrl, discordUrl)).get();
+  const getMessageByDiscordId = async (discordMessageId: string) =>
+    (await db.select().from(lineMessages).where(eq(lineMessages.discordMessageId, discordMessageId)).get()) ??
+    (await db.select().from(sentMessages).where(eq(sentMessages.discordMessageId, discordMessageId)).get());
 
   const saveLineMessage = async (message: typeof lineMessages.$inferInsert) => {
     await db.insert(lineMessages).values(message).onConflictDoNothing();
@@ -31,5 +32,5 @@ export const createDatabase = async (file: string) => {
     await db.insert(sentMessages).values(message);
   };
 
-  return { getLineMessage, getLineMessageByDiscordUrl, saveLineMessage, getSentMessage, saveSentMessage };
+  return { getLineMessage, getMessageByDiscordId, saveLineMessage, getSentMessage, saveSentMessage };
 };
