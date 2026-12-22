@@ -57,8 +57,9 @@ export const createLineClient = async (
   const api = new messagingApi.MessagingApiClient(config);
   const blob = new messagingApi.MessagingApiBlobClient(config);
 
-  app.post(expressConfig.route, middleware(config), (req) => {
+  app.post(expressConfig.route, middleware(config), (req, res) => {
     const body = req.body as webhook.CallbackRequest;
+    res.sendStatus(200);
 
     for (const event of body.events) {
       client.emit("all", { body: event });
