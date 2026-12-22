@@ -8,6 +8,13 @@
       "when": 1797961249576,
       "tag": "0000_friendly_prism",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1797963601707,
+      "tag": "0001_free_chameleon",
+      "breakpoints": true
     }
   ]
 }
