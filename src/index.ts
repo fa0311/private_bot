@@ -84,6 +84,7 @@ const lineClient = await createLineClient(
     route: env.LINE_BOT_ROUTE,
   },
 );
+const botInfo = await lineClient.api.getBotInfo();
 const linePush = createLineNotifyClient({
   token: env.LINE_PUSH_TOKEN,
   baseUrl: env.LINE_PUSH_BASE_URL,
@@ -360,17 +361,13 @@ lineClient.client.on("text", async ({ body, event }) => {
   }
 
   if (text.length > 0 && body.replyToken) {
-    await lineClient.api
-      .replyMessage({
-        replyToken: body.replyToken,
-        messages: [
-          {
-            type: "text",
-            text: text.join("\n"),
-          },
-        ],
-      })
+    const message = text.join("\n");
+    const reply = await lineClient.api
+      .replyMessage({ replyToken: body.replyToken, messages: [{ type: "text", text: message }] })
       .catch(ignoreError);
+    for (const { id } of reply?.sentMessages ?? []) {
+      await database.saveLineMessage({ id, name: botInfo.displayName, message }).catch(ignoreError);
+    }
   }
 });
 
