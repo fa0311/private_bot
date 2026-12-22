@@ -1,4 +1,3 @@
-import { setTimeout } from "node:timers/promises";
 import { type Attachment, Events, escapeMarkdown, GatewayIntentBits, type Message, messageLink } from "discord.js";
 import pino from "pino";
 import { z } from "zod";
@@ -11,7 +10,6 @@ import { type CardQuote, createCard } from "./utils/line/flex.js";
 import { createLineClient, getSentAt, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
 import { createLineNotifyClient } from "./utils/line/webhook.js";
-import { createMutex } from "./utils/mutex.js";
 import { createWebdavClient, dateFormat, streamToBuffer } from "./utils/storage/storage.js";
 import { createTwitterClient, getUserName } from "./utils/twitter/twitter.js";
 import { tweetNormalize } from "./utils/twitter.js";
@@ -111,18 +109,16 @@ const ignoreError = (error: unknown): undefined => {
   logger.error(error);
 };
 
-// LINEに送ったメッセージのIDは分からないため、送った時刻で引用元を探す。見分けられるように間隔を空ける
-const SEND_INTERVAL = 1000;
-const lineMutex = createMutex(1);
-let lastSentAt = 0;
+// LINEに送ったメッセージのIDは分からないため、送った時刻が一番近いものを引用元とする
+const QUOTE_TOLERANCE = 5000;
 
-const sendToLine = (send: () => Promise<void>, record: { name: string; message: string; discordUrl?: string }) =>
-  lineMutex.runExclusive(async () => {
-    await setTimeout(Math.max(0, lastSentAt + SEND_INTERVAL - Date.now()));
-    await send();
-    lastSentAt = Date.now();
-    await database.saveSentMessage({ sentAt: lastSentAt, ...record }).catch(ignoreError);
-  });
+const sendToLine = async (
+  send: () => Promise<void>,
+  record: { name: string; message: string; discordUrl?: string },
+) => {
+  await send();
+  await database.saveSentMessage({ sentAt: Date.now(), ...record }).catch(ignoreError);
+};
 
 const pushMessage = async (text: string) => {
   const sent = await discordPush.send({ content: text }).catch(ignoreError);
@@ -183,7 +179,7 @@ const getStoredLabel = (url: string) => {
 const toReplyLine = async (quotedMessageId: string) => {
   const quoted =
     (await database.getLineMessage(quotedMessageId)) ??
-    (await database.getSentMessage(getSentAt(quotedMessageId), SEND_INTERVAL));
+    (await database.getSentMessage(getSentAt(quotedMessageId), QUOTE_TOLERANCE));
   if (quoted === undefined) return "-# ╭ 不明なメッセージ";
   const stored = quoted.message.split("\n").find(isStored);
   const text = stored
