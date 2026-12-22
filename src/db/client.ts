@@ -12,9 +12,12 @@ export const createDatabase = async (file: string) => {
 
   const getLineMessage = (id: string) => db.select().from(lineMessages).where(eq(lineMessages.id, id)).get();
 
+  const getLineMessageByDiscordUrl = (discordUrl: string) =>
+    db.select().from(lineMessages).where(eq(lineMessages.discordUrl, discordUrl)).get();
+
   const saveLineMessage = async (message: typeof lineMessages.$inferInsert) => {
     await db.insert(lineMessages).values(message).onConflictDoNothing();
   };
 
-  return { getLineMessage, saveLineMessage };
+  return { getLineMessage, getLineMessageByDiscordUrl, saveLineMessage };
 };

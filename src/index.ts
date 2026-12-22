@@ -4,7 +4,7 @@ import { z } from "zod";
 import { createDatabase } from "./db/client.js";
 import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toSummary } from "./utils/discord/utils.js";
-import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
+import { createDiscordWebHookClient, type WebHookFile } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
 import { type CardQuote, createCard } from "./utils/line/flex.js";
 import { createLineClient, getSourceId } from "./utils/line/line.js";
@@ -177,16 +177,30 @@ const getDiscordUrl = async (channelId: string, id: string) => {
   return channel && !channel.isDMBased() ? messageLink(channelId, id, channel.guildId) : undefined;
 };
 
+const DISCORD_FILE_LIMIT = 10 * 1024 * 1024;
+
 const forwardToDiscord = async (
   event: { id: string; quotedMessageId?: string },
   profile: { displayName: string; pictureUrl?: string },
   message: string,
+  file?: WebHookFile,
 ) => {
-  const content =
-    event.quotedMessageId === undefined ? message : `${await toReplyLine(event.quotedMessageId)}\n${message}`;
-  const sent = await discordPush
-    .send({ content, username: profile.displayName, avatar_url: profile.pictureUrl })
-    .catch(ignoreError);
+  const reply = event.quotedMessageId === undefined ? [] : [await toReplyLine(event.quotedMessageId)];
+  const send = (lines: string[], file?: WebHookFile) =>
+    discordPush.send(
+      { content: [...reply, ...lines].join("\n"), username: profile.displayName, avatar_url: profile.pictureUrl },
+      file,
+    );
+
+  const lines = message.split("\n");
+  const attached =
+    file && file.data.length <= DISCORD_FILE_LIMIT
+      ? await send(
+          lines.filter((line) => !isStored(line)),
+          file,
+        ).catch(ignoreError)
+      : undefined;
+  const sent = attached ?? (await send(lines).catch(ignoreError));
   const discordUrl = sent && (await getDiscordUrl(sent.channel_id, sent.id).catch(ignoreError));
   await database.saveLineMessage({ id: event.id, name: profile.displayName, message, discordUrl }).catch(ignoreError);
 };
@@ -204,14 +218,14 @@ lineClient.client.on("sticker", async ({ body, event }) => {
   if (getSourceId(body) !== env.LINE_SYNCHRONIZE_CHAT_CHANNEL_ID) return;
   const { stickerId } = event;
   const dir = storage.path(`sticker/${stickerId}.png`);
+  const data = Buffer.from(await getSticker(stickerId));
   if (!(await dir.exists())) {
-    const buffer = await getSticker(stickerId);
-    await dir.putFileContents(buffer).catch(ignoreError);
+    await dir.putFileContents(data).catch(ignoreError);
   }
 
   const profile = await lineClient.getProfile(body.source);
   const message = event.text === undefined ? dir.url : `[${event.text}]\n${dir.url}`;
-  await forwardToDiscord(event, profile, message);
+  await forwardToDiscord(event, profile, message, { name: dir.name, data });
 });
 
 // LINEに来たコンテンツをDiscordに転送
@@ -231,9 +245,11 @@ lineClient.client.on("hasContents", async ({ body, event }) => {
   })();
   const dir = storage.path(`${dateFormat("YYYY-MM")}/${event.id}.${extension}`);
   const readableStream = await lineClient.blob.getMessageContent(event.id);
-  await dir.putFileContents(await streamToBuffer(readableStream)).catch(ignoreError);
+  const data = await streamToBuffer(readableStream);
+  await dir.putFileContents(data).catch(ignoreError);
   const profile = await lineClient.getProfile(body.source);
-  await forwardToDiscord({ id: event.id }, profile, dir.url);
+  const name = event.type === "file" ? event.fileName : dir.name;
+  await forwardToDiscord({ id: event.id }, profile, dir.url, { name, data });
 });
 
 const attachmentPath = (attachment: Attachment, date?: Date) => {
@@ -248,10 +264,10 @@ const isCardImage = (attachment: Attachment) =>
 const getDisplayName = (message: Message) => message.member?.displayName ?? message.author.displayName;
 
 const toCardQuote = async (message: Message): Promise<CardQuote> => {
-  const lines = message.cleanContent.split("\n").filter((line) => !/^(> |-# ╭ )/.test(line));
+  const stored = await database.getLineMessageByDiscordUrl(message.url);
+  const lines = (stored?.message ?? message.cleanContent).split("\n").filter((line) => !/^(> |-# ╭ )/.test(line));
   const text = lines.filter((line) => !isStored(line)).join(" ");
 
-  // LINEから転送した画像とスタンプは本文がストレージのURLになっている
   const storedImage = lines.find((line) => isStored(line) && /\.(jpg|png)$/.test(line));
   const attachment = message.attachments.find(isCardImage);
   const attached = attachment && attachmentPath(attachment, message.createdAt);
@@ -259,7 +275,7 @@ const toCardQuote = async (message: Message): Promise<CardQuote> => {
 
   return {
     name: getDisplayName(message),
-    text: toSummary(text) || (attachment || storedImage ? "画像" : "ファイル"),
+    text: toSummary(text) || (image || attachment ? "画像" : "ファイル"),
     image,
   };
 };
