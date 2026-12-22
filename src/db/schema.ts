@@ -12,12 +12,14 @@ export const lineMessages = sqliteTable("line_message", {
   id: text().primaryKey(),
   name: text().notNull(),
   message: text({ mode: "json" }).$type<StoredMessage>().notNull(),
-  discordUrl: text(),
+  discordChannelId: text(),
+  discordMessageId: text(),
 });
 
 export const sentMessages = sqliteTable("sent_message", {
   sentAt: integer().primaryKey(),
   name: text().notNull(),
   message: text({ mode: "json" }).$type<StoredMessage>().notNull(),
-  discordUrl: text(),
+  discordChannelId: text(),
+  discordMessageId: text(),
 });

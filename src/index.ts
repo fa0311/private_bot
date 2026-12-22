@@ -2,7 +2,7 @@ import { type Attachment, Events, escapeMarkdown, GatewayIntentBits, type Messag
 import pino from "pino";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
-import type { StoredAttachment, StoredMessage } from "./db/schema.js";
+import type { StoredAttachment, StoredMessage, sentMessages } from "./db/schema.js";
 import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
@@ -113,21 +113,18 @@ const ignoreError = (error: unknown): undefined => {
 // LINEに送ったメッセージのIDは分からないため、送った時刻が一番近いものを引用元とする
 const QUOTE_TOLERANCE = 5000;
 
-const sendToLine = async (
-  send: () => Promise<void>,
-  record: { name: string; message: StoredMessage; discordUrl?: string },
-) => {
+const sendToLine = async (send: () => Promise<void>, record: Omit<typeof sentMessages.$inferInsert, "sentAt">) => {
   await send();
   await database.saveSentMessage({ sentAt: Date.now(), ...record }).catch(ignoreError);
 };
 
 const pushMessage = async (text: string) => {
   const sent = await discordPush.send({ content: text }).catch(ignoreError);
-  const discordUrl = sent && (await getDiscordUrl(sent.channel_id, sent.id).catch(ignoreError));
   await sendToLine(() => linePush.sendMessage(text), {
     name: "通知",
     message: { text, attachments: [] },
-    discordUrl,
+    discordChannelId: sent?.channel_id,
+    discordMessageId: sent?.id,
   }).catch(ignoreError);
 };
 
@@ -182,11 +179,13 @@ const toReplyLine = async (quotedMessageId: string) => {
   ]
     .filter(Boolean)
     .join(" ");
-  const jump = quoted.discordUrl ? ` [↗](<${quoted.discordUrl}>)` : "";
+  const url = await getDiscordUrl(quoted.discordChannelId, quoted.discordMessageId).catch(ignoreError);
+  const jump = url ? ` [↗](<${url}>)` : "";
   return `-# ╭ **${escapeMarkdown(quoted.name)}** ${summary}${jump}`;
 };
 
-const getDiscordUrl = async (channelId: string, id: string) => {
+const getDiscordUrl = async (channelId: string | null, id: string | null) => {
+  if (channelId === null || id === null) return undefined;
   const channel = await discordClient.client.channels.fetch(channelId);
   return channel && !channel.isDMBased() ? messageLink(channelId, id, channel.guildId) : undefined;
 };
@@ -213,8 +212,15 @@ const forwardToDiscord = async (
       ? await send([reply, text], { name: attachment.name, data }).catch(ignoreError)
       : undefined;
   const sent = attached ?? (await send([reply, text, ...attachments.map(({ url }) => url)]).catch(ignoreError));
-  const discordUrl = sent && (await getDiscordUrl(sent.channel_id, sent.id).catch(ignoreError));
-  await database.saveLineMessage({ id: event.id, name: profile.displayName, message, discordUrl }).catch(ignoreError);
+  await database
+    .saveLineMessage({
+      id: event.id,
+      name: profile.displayName,
+      message,
+      discordChannelId: sent?.channel_id,
+      discordMessageId: sent?.id,
+    })
+    .catch(ignoreError);
 };
 
 // LINEに来たメッセージをDiscordに転送
@@ -288,7 +294,7 @@ const getAttachmentType = (attachment: Attachment): StoredAttachment["type"] => 
 };
 
 const toCardQuote = async (message: Message): Promise<CardQuote> => {
-  const stored = await database.getMessageByDiscordUrl(message.url);
+  const stored = await database.getMessageByDiscordId(message.id);
   const { text, attachments } = stored?.message ?? { text: message.cleanContent, attachments: [] };
   return {
     name: getDisplayName(message),
@@ -324,7 +330,8 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
         url,
       })),
     },
-    discordUrl: message.url,
+    discordChannelId: message.channelId,
+    discordMessageId: message.id,
   };
 
   try {
