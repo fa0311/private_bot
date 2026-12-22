@@ -1,9 +1,9 @@
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
-import { eq } from "drizzle-orm";
+import { between, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { lineMessages } from "./schema.js";
+import { lineMessages, sentMessages } from "./schema.js";
 
 export const createDatabase = async (file: string) => {
   await mkdir(dirname(file), { recursive: true });
@@ -19,5 +19,17 @@ export const createDatabase = async (file: string) => {
     await db.insert(lineMessages).values(message).onConflictDoNothing();
   };
 
-  return { getLineMessage, getLineMessageByDiscordUrl, saveLineMessage };
+  const getSentMessage = (sentAt: number, tolerance: number) =>
+    db
+      .select()
+      .from(sentMessages)
+      .where(between(sentMessages.sentAt, sentAt - tolerance, sentAt + tolerance))
+      .orderBy(sql`abs(${sentMessages.sentAt} - ${sentAt})`)
+      .get();
+
+  const saveSentMessage = async (message: typeof sentMessages.$inferInsert) => {
+    await db.insert(sentMessages).values(message);
+  };
+
+  return { getLineMessage, getLineMessageByDiscordUrl, saveLineMessage, getSentMessage, saveSentMessage };
 };

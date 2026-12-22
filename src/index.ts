@@ -1,3 +1,4 @@
+import { setTimeout } from "node:timers/promises";
 import { type Attachment, Events, escapeMarkdown, GatewayIntentBits, type Message, messageLink } from "discord.js";
 import pino from "pino";
 import { z } from "zod";
@@ -7,9 +8,10 @@ import { toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient, type WebHookFile } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
 import { type CardQuote, createCard } from "./utils/line/flex.js";
-import { createLineClient, getSourceId } from "./utils/line/line.js";
+import { createLineClient, getSentAt, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
 import { createLineNotifyClient } from "./utils/line/webhook.js";
+import { createMutex } from "./utils/mutex.js";
 import { createWebdavClient, dateFormat, streamToBuffer } from "./utils/storage/storage.js";
 import { createTwitterClient, getUserName } from "./utils/twitter/twitter.js";
 import { tweetNormalize } from "./utils/twitter.js";
@@ -109,9 +111,23 @@ const ignoreError = (error: unknown): undefined => {
   logger.error(error);
 };
 
+// LINEに送ったメッセージのIDは分からないため、送った時刻で引用元を探す。見分けられるように間隔を空ける
+const SEND_INTERVAL = 1000;
+const lineMutex = createMutex(1);
+let lastSentAt = 0;
+
+const sendToLine = (send: () => Promise<void>, record: { name: string; message: string; discordUrl?: string }) =>
+  lineMutex.runExclusive(async () => {
+    await setTimeout(Math.max(0, lastSentAt + SEND_INTERVAL - Date.now()));
+    await send();
+    lastSentAt = Date.now();
+    await database.saveSentMessage({ sentAt: lastSentAt, ...record }).catch(ignoreError);
+  });
+
 const pushMessage = async (text: string) => {
-  await linePush.sendMessage(text).catch(ignoreError);
-  await discordPush.send({ content: text }).catch(ignoreError);
+  const sent = await discordPush.send({ content: text }).catch(ignoreError);
+  const discordUrl = sent && (await getDiscordUrl(sent.channel_id, sent.id).catch(ignoreError));
+  await sendToLine(() => linePush.sendMessage(text), { name: "通知", message: text, discordUrl }).catch(ignoreError);
 };
 
 if (env.BOT_SEND_READY_MESSAGE) {
@@ -150,6 +166,9 @@ const getStoredLabel = (url: string) => {
   if (url.startsWith(storage.path("sticker/").url)) return "スタンプ";
   switch (url.split(".").pop()) {
     case "jpg":
+    case "jpeg":
+    case "png":
+    case "webp":
       return "画像";
     case "mp3":
       return "音声";
@@ -162,7 +181,9 @@ const getStoredLabel = (url: string) => {
 
 // Discordの返信表示に似せて、小さい文字の1行にする
 const toReplyLine = async (quotedMessageId: string) => {
-  const quoted = await database.getLineMessage(quotedMessageId);
+  const quoted =
+    (await database.getLineMessage(quotedMessageId)) ??
+    (await database.getSentMessage(getSentAt(quotedMessageId), SEND_INTERVAL));
   if (quoted === undefined) return "-# ╭ 不明なメッセージ";
   const stored = quoted.message.split("\n").find(isStored);
   const text = stored
@@ -297,6 +318,11 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
   );
 
   const ref = message.reference ? await message.fetchReference().catch(ignoreError) : undefined;
+  const record = {
+    name: getDisplayName(message),
+    message: message.cleanContent || files.map(({ url }) => url).join("\n"),
+    discordUrl: message.url,
+  };
 
   try {
     const card = createCard({
@@ -312,12 +338,12 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
         .filter(({ attachment }) => !isCardImage(attachment))
         .map(({ attachment, url }) => ({ name: attachment.name, url })),
     });
-    await linePush.sendFlex(card);
+    await sendToLine(() => linePush.sendFlex(card), record);
   } catch (error) {
     ignoreError(error);
     const text = [`${message.author.username}>>${message.cleanContent}`, ...files.map(({ url }) => url)].join("\n");
     const quote = ref && toSummary(`${ref.author.username}>>${ref.cleanContent}`);
-    await linePush.sendMessage(quote ? `${quote}\n[返信]${text}` : text).catch(ignoreError);
+    await sendToLine(() => linePush.sendMessage(quote ? `${quote}\n[返信]${text}` : text), record).catch(ignoreError);
   }
 });
 

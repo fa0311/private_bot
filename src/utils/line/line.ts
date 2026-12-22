@@ -94,6 +94,9 @@ export const createLineClient = async (
   return { client, app, api, blob, getProfile };
 };
 
+// 公開された仕様ではない。実際のIDとtimestampの組から求めた値で、0.2秒ほどの誤差がある
+export const getSentAt = (messageId: string) => Number(BigInt(messageId) >> 24n) * 10 + 1412831304009;
+
 export const getSourceId = (event: webhook.Event): string => {
   const source = event.source;
   const id = source?.type === "group" ? source.groupId : source?.type === "room" ? source.roomId : source?.userId;
