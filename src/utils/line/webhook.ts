@@ -1,3 +1,5 @@
+import type { FlexMessage } from "./flex.js";
+
 export type WebHookOptions = {
   token: string;
   baseUrl: string;
@@ -6,19 +8,22 @@ export type WebHookOptions = {
 export const createLineNotifyClient = (webHookOptions: WebHookOptions) => {
   const { baseUrl, token } = webHookOptions;
 
-  const sendMessage = async (message: string) => {
+  const send = async (params: Record<string, string>) => {
     const response = await fetch(baseUrl, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/x-www-form-urlencoded",
       },
-      body: new URLSearchParams({ message }),
+      body: new URLSearchParams(params),
     });
     if (!response.ok) {
       throw new Error(`Failed to send message: ${response.status} ${response.statusText}`);
     }
   };
+
+  const sendMessage = (message: string) => send({ message });
+  const sendFlex = (flex: FlexMessage) => send({ flexMessage: JSON.stringify(flex) });
 
   const sendFile = async (body: { name: string; image: Blob; message?: string; user?: string }) => {
     const formData = new FormData();
@@ -39,5 +44,5 @@ export const createLineNotifyClient = (webHookOptions: WebHookOptions) => {
     }
   };
 
-  return { sendMessage, sendFile };
+  return { sendMessage, sendFlex, sendFile };
 };

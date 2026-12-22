@@ -1,0 +1,154 @@
+import type { messagingApi } from "@line/bot-sdk";
+
+type FlexComponent = messagingApi.FlexComponent;
+type FlexBox = messagingApi.FlexBox;
+
+export type FlexMessage = { altText: string; contents: messagingApi.FlexBubble };
+
+export type CardImage = { url: string; width?: number | null; height?: number | null };
+
+export type CardQuote = { name: string; text: string; image?: string };
+
+export type Card = {
+  name: string;
+  avatar: string;
+  text: string;
+  url: string;
+  quote?: CardQuote;
+  images: CardImage[];
+  files: { name: string; url: string }[];
+};
+
+const openUri = (uri: string): messagingApi.Action => ({ type: "uri", uri });
+
+// spacingと入れ子のpaddingはLINEアプリの表示に反映されなかったため、空のboxで余白を作る
+const blank = (size: Partial<FlexBox>): FlexBox => ({
+  type: "box",
+  layout: "vertical",
+  contents: [{ type: "filler" }],
+  flex: 0,
+  ...size,
+});
+const gapX = (width: number) => blank({ width: `${width}px` });
+const gapY = (height: number) => blank({ height: `${height}px` });
+
+const square = (url: string, size: string, cornerRadius: string): FlexBox => ({
+  type: "box",
+  layout: "vertical",
+  contents: [{ type: "image", url, size: "full", aspectMode: "cover", aspectRatio: "1:1" }],
+  width: size,
+  height: size,
+  cornerRadius,
+  flex: 0,
+});
+
+const createQuote = ({ name, text, image }: CardQuote): FlexBox => ({
+  type: "box",
+  layout: "horizontal",
+  backgroundColor: "#F2F3F5",
+  cornerRadius: "6px",
+  contents: [
+    blank({ width: "3px", backgroundColor: "#5865F2" }),
+    gapX(7),
+    {
+      type: "box",
+      layout: "vertical",
+      flex: 1,
+      contents: [
+        gapY(5),
+        { type: "text", text: name, size: "xxs", weight: "bold", color: "#5865F2" },
+        { type: "text", text, size: "xxs", color: "#8C8C8C", wrap: true, maxLines: 2 },
+        gapY(5),
+      ],
+    },
+    gapX(6),
+    ...(image === undefined
+      ? []
+      : [
+          {
+            type: "box" as const,
+            layout: "vertical" as const,
+            contents: [{ type: "filler" as const }, square(image, "32px", "4px"), { type: "filler" as const }],
+            width: "32px",
+            flex: 0,
+          },
+          gapX(6),
+        ]),
+  ],
+});
+
+const createLink = (text: string, uri: string): FlexComponent => ({
+  type: "text",
+  text,
+  size: "xs",
+  color: "#0068D6",
+  decoration: "underline",
+  action: openUri(uri),
+});
+
+const createText = (text: string): FlexComponent[] =>
+  text
+    .split(/<?(https?:\/\/[^\s<>]+)>?/)
+    .map((part, i) => ({ part: part.trim(), isUrl: i % 2 === 1 }))
+    .filter(({ part }) => part.length > 0)
+    .map(({ part, isUrl }) =>
+      isUrl
+        ? createLink(part, new URL(part).href)
+        : { type: "text", text: part, size: "xs", color: "#111111", wrap: true },
+    );
+
+const createImage = ({ url, width, height }: CardImage): FlexBox => ({
+  type: "box",
+  layout: "vertical",
+  cornerRadius: "6px",
+  action: openUri(url),
+  contents: [
+    {
+      type: "image",
+      url,
+      size: "full",
+      aspectMode: "cover",
+      // 高さは幅の3倍まで
+      aspectRatio: width && height ? `${width}:${Math.min(height, width * 3)}` : "1:1",
+    },
+  ],
+});
+
+export const createCard = ({ name, avatar, text, url, quote, images, files }: Card): FlexMessage => {
+  const jump = new URL(url);
+  jump.searchParams.set("openExternalBrowser", "1");
+
+  const rows = [
+    ...(quote === undefined ? [] : [createQuote(quote)]),
+    ...createText(text),
+    ...files.map((file) => createLink(file.name, file.url)),
+    ...images.map(createImage),
+  ];
+
+  return {
+    altText: `${name}: ${text || (images.length > 0 ? "画像" : "ファイル")}`.slice(0, 400),
+    contents: {
+      type: "bubble",
+      size: "kilo",
+      body: {
+        type: "box",
+        layout: "horizontal",
+        paddingAll: "10px",
+        action: openUri(jump.href),
+        contents: [
+          square(avatar, "26px", "13px"),
+          gapX(8),
+          {
+            type: "box",
+            layout: "vertical",
+            flex: 1,
+            contents: [
+              { type: "text", text: name, size: "xxs", weight: "bold", color: "#5C5E66" },
+              ...rows.flatMap((row) => [gapY(4), row]),
+            ],
+          },
+        ],
+      },
+    },
+  };
+};
