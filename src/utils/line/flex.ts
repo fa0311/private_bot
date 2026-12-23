@@ -45,7 +45,7 @@ const square = (url: string, size: string, cornerRadius: string): FlexBox => ({
 const createQuote = ({ name, text, image }: CardQuote): FlexBox => ({
   type: "box",
   layout: "horizontal",
-  backgroundColor: "#F2F3F5",
+  backgroundColor: "#1E1F22",
   cornerRadius: "6px",
   contents: [
     blank({ width: "3px", backgroundColor: "#5865F2" }),
@@ -56,8 +56,8 @@ const createQuote = ({ name, text, image }: CardQuote): FlexBox => ({
       flex: 1,
       contents: [
         gapY(5),
-        { type: "text", text: name, size: "xxs", weight: "bold", color: "#5865F2" },
-        { type: "text", text, size: "xxs", color: "#8C8C8C", wrap: true, maxLines: 2 },
+        { type: "text", text: name, size: "xxs", weight: "bold", color: "#949CF7" },
+        { type: "text", text, size: "xxs", color: "#B5BAC1", wrap: true, maxLines: 2 },
         gapY(5),
       ],
     },
@@ -81,7 +81,7 @@ const createLink = (text: string, uri: string): FlexComponent => ({
   type: "text",
   text,
   size: "xs",
-  color: "#0068D6",
+  color: "#00A8FC",
   decoration: "underline",
   action: openUri(uri),
 });
@@ -94,7 +94,7 @@ const createText = (text: string): FlexComponent[] =>
     .map(({ part, isUrl }) =>
       isUrl
         ? createLink(part, new URL(part).href)
-        : { type: "text", text: part, size: "xs", color: "#111111", wrap: true },
+        : { type: "text", text: part, size: "xs", color: "#DBDEE1", wrap: true },
     );
 
 const createImage = ({ url, width, height }: CardImage): FlexBox => ({
@@ -134,6 +134,7 @@ export const createCard = ({ name, avatar, text, url, quote, images, files }: Ca
         type: "box",
         layout: "horizontal",
         paddingAll: "10px",
+        backgroundColor: "#313338",
         action: openUri(jump.href),
         contents: [
           square(avatar, "26px", "13px"),
@@ -143,7 +144,7 @@ export const createCard = ({ name, avatar, text, url, quote, images, files }: Ca
             layout: "vertical",
             flex: 1,
             contents: [
-              { type: "text", text: name, size: "xxs", weight: "bold", color: "#5C5E66" },
+              { type: "text", text: name, size: "xxs", weight: "bold", color: "#F2F3F5" },
               ...rows.flatMap((row) => [gapY(4), row]),
             ],
           },
