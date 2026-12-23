@@ -5,7 +5,7 @@ type FlexBox = messagingApi.FlexBox;
 
 export type FlexMessage = { altText: string; contents: messagingApi.FlexBubble };
 
-export type CardImage = { url: string; width?: number | null; height?: number | null };
+export type CardImage = { url: string; link: string; width?: number | null; height?: number | null };
 
 export type CardQuote = { name: string; text: string; image?: string };
 
@@ -16,6 +16,7 @@ export type Card = {
   url: string;
   quote?: CardQuote;
   images: CardImage[];
+  stickers: string[];
   files: { name: string; url: string }[];
 };
 
@@ -97,11 +98,11 @@ const createText = (text: string): FlexComponent[] =>
         : { type: "text", text: part, size: "xs", color: "#111111", wrap: true },
     );
 
-const createImage = ({ url, width, height }: CardImage): FlexBox => ({
+const createImage = ({ url, link, width, height }: CardImage): FlexBox => ({
   type: "box",
   layout: "vertical",
   cornerRadius: "6px",
-  action: openUri(url),
+  action: openUri(link),
   contents: [
     {
       type: "image",
@@ -114,7 +115,16 @@ const createImage = ({ url, width, height }: CardImage): FlexBox => ({
   ],
 });
 
-export const createCard = ({ name, avatar, text, url, quote, images, files }: Card): FlexMessage => {
+const createSticker = (url: string): FlexComponent => ({
+  type: "image",
+  url,
+  size: "120px",
+  align: "start",
+  aspectMode: "fit",
+  aspectRatio: "1:1",
+});
+
+export const createCard = ({ name, avatar, text, url, quote, images, stickers, files }: Card): FlexMessage => {
   const jump = new URL(url);
   jump.searchParams.set("openExternalBrowser", "1");
 
@@ -123,10 +133,13 @@ export const createCard = ({ name, avatar, text, url, quote, images, files }: Ca
     ...createText(text),
     ...files.map((file) => createLink(file.name, file.url)),
     ...images.map(createImage),
+    ...stickers.map(createSticker),
   ];
 
+  const label = images.length > 0 ? "画像" : stickers.length > 0 ? "スタンプ" : "ファイル";
+
   return {
-    altText: `${name}: ${text || (images.length > 0 ? "画像" : "ファイル")}`.slice(0, 400),
+    altText: `${name}: ${text || label}`.slice(0, 400),
     contents: {
       type: "bubble",
       size: "kilo",

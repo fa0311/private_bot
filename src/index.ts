@@ -1,4 +1,13 @@
-import { type Attachment, Events, escapeMarkdown, GatewayIntentBits, type Message, messageLink } from "discord.js";
+import {
+  type Attachment,
+  Events,
+  escapeMarkdown,
+  GatewayIntentBits,
+  type Message,
+  messageLink,
+  type Sticker,
+  StickerFormatType,
+} from "discord.js";
 import pino from "pino";
 import { z } from "zod";
 import { createDatabase } from "./db/client.js";
@@ -7,6 +16,7 @@ import { createDiscordClient, getUrl } from "./utils/discord/discord.js";
 import { toSummary } from "./utils/discord/utils.js";
 import { createDiscordWebHookClient } from "./utils/discord/webhook.js";
 import { getEnv, zBoolean } from "./utils/env.js";
+import { toStillPng } from "./utils/image.js";
 import { type CardQuote, createCard } from "./utils/line/flex.js";
 import { createLineClient, getSentAt, getSourceId } from "./utils/line/line.js";
 import { getSticker } from "./utils/line/sticker.js";
@@ -281,13 +291,28 @@ const attachmentPath = (attachment: Attachment) => {
   return storage.path(`${dateFormat("YYYY-MM")}/${attachment.id}${ext}`);
 };
 
+// LINEのカードはGIFを表示できないため、静止画を別に保存する
+const saveGifPreview = async (attachment: Attachment, data: ArrayBuffer) => {
+  const dir = storage.path(`${dateFormat("YYYY-MM")}/${attachment.id}.preview.png`);
+  await dir.putFileContents(await toStillPng(data));
+  return dir.url;
+};
+
+const saveSticker = async (sticker: Sticker) => {
+  const dir = storage.path(`sticker/discord/${sticker.id}.png`);
+  if (!(await dir.exists())) {
+    await dir.putFileContents(await toStillPng(await getUrl(sticker.url)));
+  }
+  return dir.url;
+};
+
 const isCardImage = (attachment: Attachment) =>
   ["image/png", "image/jpeg", "image/webp"].includes(attachment.contentType ?? "");
 
 const getDisplayName = (message: Message) => message.member?.displayName ?? message.author.displayName;
 
 const getAttachmentType = (attachment: Attachment): StoredAttachment["type"] => {
-  if (isCardImage(attachment)) return "image";
+  if (isCardImage(attachment) || attachment.contentType === "image/gif") return "image";
   if (attachment.contentType?.startsWith("video/")) return "video";
   if (attachment.contentType?.startsWith("audio/")) return "audio";
   return "file";
@@ -296,10 +321,11 @@ const getAttachmentType = (attachment: Attachment): StoredAttachment["type"] => 
 const toCardQuote = async (message: Message): Promise<CardQuote> => {
   const stored = await database.getMessageByDiscordId(message.id);
   const { text, attachments } = stored?.message ?? { text: message.cleanContent, attachments: [] };
+  const image = attachments.find(({ type }) => type === "image" || type === "sticker");
   return {
     name: getDisplayName(message),
     text: toSummary(text ?? "") || attachmentLabels[attachments[0]?.type ?? "file"],
-    image: attachments.find(({ type }) => type === "image" || type === "sticker")?.url,
+    image: image?.preview ?? image?.url,
   };
 };
 
@@ -308,27 +334,52 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
   if (message.author.bot) return;
   if (env.DISCORD_SYNCHRONIZE_CHAT_GUILD_ID && env.DISCORD_SYNCHRONIZE_CHAT_GUILD_ID !== message.guildId) return;
   if (env.DISCORD_SYNCHRONIZE_CHAT_CHANNEL_ID && env.DISCORD_SYNCHRONIZE_CHAT_CHANNEL_ID !== message.channelId) return;
-  if (message.cleanContent.length === 0 && message.attachments.size === 0) return;
+  if (message.cleanContent.length === 0 && message.attachments.size === 0 && message.stickers.size === 0) return;
 
   const files = await Promise.all(
     message.attachments.map(async (attachment) => {
       const results = await getUrl(attachment.proxyURL);
       const dir = attachmentPath(attachment);
       await dir.putFileContents(Buffer.from(results)).catch(ignoreError);
-      return { attachment, url: dir.url };
+      const preview =
+        attachment.contentType === "image/gif"
+          ? await saveGifPreview(attachment, results).catch(ignoreError)
+          : isCardImage(attachment)
+            ? dir.url
+            : undefined;
+      return { attachment, url: dir.url, preview };
     }),
   );
+  const stickers = await Promise.all(
+    message.stickers.map(async (sticker) => ({
+      sticker,
+      // LottieはJSONのアニメーションで、画像がない
+      url: sticker.format === StickerFormatType.Lottie ? undefined : await saveSticker(sticker).catch(ignoreError),
+    })),
+  );
+  const text = [
+    message.cleanContent,
+    ...stickers.filter(({ url }) => url === undefined).map(({ sticker }) => `[スタンプ: ${sticker.name}]`),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const ref = message.reference ? await message.fetchReference().catch(ignoreError) : undefined;
   const record = {
     name: getDisplayName(message),
     message: {
-      text: message.cleanContent,
-      attachments: files.map(({ attachment, url }) => ({
-        type: getAttachmentType(attachment),
-        name: attachment.name,
-        url,
-      })),
+      text,
+      attachments: [
+        ...files.map(({ attachment, url, preview }) => ({
+          type: getAttachmentType(attachment),
+          name: attachment.name,
+          url,
+          preview,
+        })),
+        ...stickers.flatMap(({ sticker, url }) =>
+          url === undefined ? [] : [{ type: "sticker" as const, name: sticker.name, url }],
+        ),
+      ],
     },
     discordChannelId: message.channelId,
     discordMessageId: message.id,
@@ -338,22 +389,27 @@ discordClient.client.on(Events.MessageCreate, async (message) => {
     const card = createCard({
       name: getDisplayName(message),
       avatar: (message.member ?? message.author).displayAvatarURL({ extension: "png", size: 128 }),
-      text: message.cleanContent,
+      text,
       url: message.url,
       quote: ref && (await toCardQuote(ref)),
-      images: files
-        .filter(({ attachment }) => isCardImage(attachment))
-        .map(({ attachment, url }) => ({ url, width: attachment.width, height: attachment.height })),
+      images: files.flatMap(({ attachment, url, preview }) =>
+        preview === undefined ? [] : [{ url: preview, link: url, width: attachment.width, height: attachment.height }],
+      ),
+      stickers: stickers.flatMap(({ url }) => url ?? []),
       files: files
-        .filter(({ attachment }) => !isCardImage(attachment))
+        .filter(({ preview }) => preview === undefined)
         .map(({ attachment, url }) => ({ name: attachment.name, url })),
     });
     await sendToLine(() => linePush.sendFlex(card), record);
   } catch (error) {
     ignoreError(error);
-    const text = [`${message.author.username}>>${message.cleanContent}`, ...files.map(({ url }) => url)].join("\n");
+    const plain = [
+      `${message.author.username}>>${text}`,
+      ...files.map(({ url }) => url),
+      ...stickers.flatMap(({ url }) => url ?? []),
+    ].join("\n");
     const quote = ref && toSummary(`${ref.author.username}>>${ref.cleanContent}`);
-    await sendToLine(() => linePush.sendMessage(quote ? `${quote}\n[返信]${text}` : text), record).catch(ignoreError);
+    await sendToLine(() => linePush.sendMessage(quote ? `${quote}\n[返信]${plain}` : plain), record).catch(ignoreError);
   }
 });
 
