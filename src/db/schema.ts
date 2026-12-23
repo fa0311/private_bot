@@ -4,6 +4,7 @@ export type StoredAttachment = {
   type: "image" | "video" | "audio" | "file" | "sticker";
   name: string;
   url: string;
+  preview?: string;
 };
 
 export type StoredMessage = { text?: string; attachments: StoredAttachment[] };
