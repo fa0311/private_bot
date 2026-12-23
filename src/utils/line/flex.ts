@@ -33,6 +33,19 @@ const blank = (size: Partial<FlexBox>): FlexBox => ({
 const gapX = (width: number) => blank({ width: `${width}px` });
 const gapY = (height: number) => blank({ height: `${height}px` });
 
+// LINEアプリはbodyの背景色を反映しないため、カードを覆う箱を後ろに敷く
+const background: FlexBox = {
+  type: "box",
+  layout: "vertical",
+  contents: [{ type: "filler" }],
+  backgroundColor: "#313338",
+  position: "absolute",
+  offsetTop: "-13px",
+  offsetBottom: "-13px",
+  offsetStart: "-13px",
+  offsetEnd: "-13px",
+};
+
 const square = (url: string, size: string, cornerRadius: string): FlexBox => ({
   type: "box",
   layout: "vertical",
@@ -145,20 +158,35 @@ export const createCard = ({ name, avatar, text, url, quote, images, stickers, f
       size: "kilo",
       body: {
         type: "box",
-        layout: "horizontal",
-        paddingAll: "10px",
-        backgroundColor: "#313338",
+        layout: "vertical",
         action: openUri(jump.href),
         contents: [
-          square(avatar, "26px", "13px"),
-          gapX(8),
+          gapY(3), // 先頭の要素はabsoluteにできない
+          background,
+          // bodyの余白(13px)は変えられないため、アイコンと名前を上の余白に、本文を下の余白に重ねて低くする
+          { ...square(avatar, "26px", "13px"), position: "absolute", offsetTop: "7px", offsetStart: "8px" },
           {
             type: "box",
             layout: "vertical",
-            flex: 1,
+            contents: [{ type: "text", text: name, size: "xxs", weight: "bold", color: "#F2F3F5" }],
+            position: "absolute",
+            offsetTop: "7px",
+            offsetStart: "41px",
+            offsetEnd: "13px",
+          },
+          {
+            type: "box",
+            layout: "horizontal",
+            position: "relative",
+            offsetTop: "6px",
             contents: [
-              { type: "text", text: name, size: "xxs", weight: "bold", color: "#F2F3F5" },
-              ...rows.flatMap((row) => [gapY(4), row]),
+              gapX(28),
+              {
+                type: "box",
+                layout: "vertical",
+                flex: 1,
+                contents: rows.flatMap((row, i) => (i === 0 ? [row] : [gapY(4), row])),
+              },
             ],
           },
         ],
