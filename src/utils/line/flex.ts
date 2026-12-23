@@ -33,7 +33,7 @@ const blank = (size: Partial<FlexBox>): FlexBox => ({
 const gapX = (width: number) => blank({ width: `${width}px` });
 const gapY = (height: number) => blank({ height: `${height}px` });
 
-// LINEアプリはbodyの背景色を反映しないため、bodyの余白(13px)まで広げた箱を後ろに敷く
+// LINEアプリはbodyの背景色を反映しないため、カードを覆う箱を後ろに敷く
 const background: FlexBox = {
   type: "box",
   layout: "vertical",
@@ -161,22 +161,31 @@ export const createCard = ({ name, avatar, text, url, quote, images, stickers, f
         layout: "vertical",
         action: openUri(jump.href),
         contents: [
-          gapY(1), // 先頭の要素はabsoluteにできない
+          gapY(3), // 先頭の要素はabsoluteにできない
           background,
+          // bodyの余白(13px)は変えられないため、アイコンと名前を上の余白に、本文を下の余白に重ねて低くする
+          { ...square(avatar, "26px", "13px"), position: "absolute", offsetTop: "7px", offsetStart: "8px" },
+          {
+            type: "box",
+            layout: "vertical",
+            contents: [{ type: "text", text: name, size: "xxs", weight: "bold", color: "#F2F3F5" }],
+            position: "absolute",
+            offsetTop: "7px",
+            offsetStart: "41px",
+            offsetEnd: "13px",
+          },
           {
             type: "box",
             layout: "horizontal",
+            position: "relative",
+            offsetTop: "6px",
             contents: [
-              square(avatar, "26px", "13px"),
-              gapX(8),
+              gapX(28),
               {
                 type: "box",
                 layout: "vertical",
                 flex: 1,
-                contents: [
-                  { type: "text", text: name, size: "xxs", weight: "bold", color: "#F2F3F5" },
-                  ...rows.flatMap((row) => [gapY(4), row]),
-                ],
+                contents: rows.flatMap((row, i) => (i === 0 ? [row] : [gapY(4), row])),
               },
             ],
           },
