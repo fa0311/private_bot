@@ -35,7 +35,7 @@
     "sharp": "^0.35.6",
     "twitter-openapi-typescript": "^0.1.15",
     "twitter-openapi-typescript-generated": "^0.1.13",
-    "webdav": "^5.11.0",
+    "webdav": "^5.12.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
